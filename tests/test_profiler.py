@@ -84,6 +84,38 @@ def test_fio_backend_requires_binary(monkeypatch):
         select_backend("fio")
 
 
+def test_fio_backend_measure_and_json_parsing(monkeypatch, tmp_path):
+    import subprocess
+    import auto_fio.backends as backends
+
+    calls = []
+
+    def fake_run(cmd, cwd=None, capture_output=True, text=True, check=True):
+        calls.append((cmd, cwd))
+        # Simulate fio on Windows with a mutex warning before JSON payload
+        raw_output = (
+            "fio: this platform does not support process shared mutexes...\n"
+            '{"jobs": [{"read": {"bw": 1048576}}]}'
+        )
+        return subprocess.CompletedProcess(cmd, 0, stdout=raw_output, stderr="")
+
+    monkeypatch.setattr(backends.shutil, "which", lambda _: "/mock/fio")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    fio = backends.FioBackend()
+    res = fio.measure(str(tmp_path), [512 * 1024, 1024 * 1024], 2 * 1024 * 1024)
+
+    assert len(res) == 2
+    assert res[0] == (512 * 1024, 1024.0)
+    assert res[1] == (1024 * 1024, 1024.0)
+    # Check that setup prep and read invocations executed in the same temporary directory
+    assert len(calls) == 3
+    assert "--name=setup" in calls[0][0]
+    assert "--name=seqread" in calls[1][0]
+    assert calls[0][1] == calls[1][1] == calls[2][1]
+    assert "--filename=autofio_bench.dat" in calls[0][0]
+
+
 @pytest.mark.parametrize(
     "n, expected",
     [(512, "512 B"), (1 << 20, "1.0 MiB"), (7 << 20, "7.0 MiB")],

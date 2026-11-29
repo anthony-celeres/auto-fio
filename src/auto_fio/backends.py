@@ -72,10 +72,14 @@ class FioBackend(Backend):
 
     def measure(self, path, block_sizes, file_size):
         out: list[Measurement] = []
-        for bs in block_sizes:
-            if bs > file_size:
-                continue
-            out.append((bs, _run_fio(path, bs, file_size)))
+        target = _target_dir(path)
+        with tempfile.TemporaryDirectory(dir=target) as tmp:
+            test_file = "autofio_bench.dat"
+            valid_sizes = [bs for bs in block_sizes if bs <= file_size]
+            if valid_sizes:
+                _prepare_fio_file(tmp, test_file, file_size)
+            for bs in valid_sizes:
+                out.append((bs, _run_fio(tmp, bs, file_size, filename=test_file)))
         return out
 
 
@@ -100,9 +104,10 @@ def select_backend(name: str = "auto") -> Backend:
 
 
 def _target_dir(path: str) -> str:
+    path = os.path.abspath(path)
     if os.path.isdir(path):
         return path
-    return os.path.dirname(os.path.abspath(path)) or "."
+    return os.path.dirname(path) or "."
 
 
 def _make_test_file(path: str, size: int) -> str:
@@ -159,22 +164,68 @@ def _timed_sequential_read(name: str, bs: int) -> tuple[int, float]:
     return total, elapsed
 
 
-def _run_fio(path: str, bs: int, file_size: int) -> float:
+def _prepare_fio_file(
+    directory: str,
+    filename: str,
+    file_size: int,
+) -> None:
+    """Pre-allocate and write test file sequentially with direct I/O for speed."""
+    fio_bin = shutil.which("fio") or "fio"
+    prep_bs = min(4 * 1024 * 1024, file_size)
+    cmd = [
+        fio_bin,
+        "--name=setup",
+        "--rw=write",
+        f"--bs={prep_bs}",
+        f"--size={file_size}",
+        "--direct=1",
+        "--iodepth=1",
+        f"--filename={filename}",
+    ]
+    if sys.platform == "win32":
+        cmd.extend(["--thread", "--ioengine=windowsaio"])
+    subprocess.run(
+        cmd,
+        cwd=directory,
+        capture_output=True,
+        check=True,
+    )
+
+
+def _run_fio(
+    path: str,
+    bs: int,
+    file_size: int,
+    filename: str = "autofio_bench.dat",
+) -> float:
     """Run a single fio sequential-read job and return throughput in MB/s."""
-    with tempfile.TemporaryDirectory(dir=_target_dir(path)) as tmp:
-        cmd = [
-            "fio",
-            "--name=seqread",
-            "--rw=read",
-            f"--bs={bs}",
-            f"--size={file_size}",
-            "--direct=1",
-            "--iodepth=1",
-            f"--directory={tmp}",
-            "--output-format=json",
-        ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=True)
-        data = json.loads(proc.stdout)
-        # fio reports bandwidth in KiB/s.
-        bw_kib = data["jobs"][0]["read"]["bw"]
-        return bw_kib / 1024.0
+    directory = path if os.path.isdir(path) else _target_dir(path)
+    fio_bin = shutil.which("fio") or "fio"
+    cmd = [
+        fio_bin,
+        "--name=seqread",
+        "--rw=read",
+        f"--bs={bs}",
+        f"--size={file_size}",
+        "--direct=1",
+        "--iodepth=1",
+        f"--filename={filename}",
+        "--output-format=json",
+    ]
+    if sys.platform == "win32":
+        cmd.extend(["--thread", "--ioengine=windowsaio"])
+    proc = subprocess.run(
+        cmd,
+        cwd=directory,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    stdout = proc.stdout
+    brace = stdout.find("{")
+    if brace != -1:
+        stdout = stdout[brace:]
+    data = json.loads(stdout)
+    # fio reports bandwidth in KiB/s.
+    bw_kib = data["jobs"][0]["read"]["bw"]
+    return bw_kib / 1024.0
