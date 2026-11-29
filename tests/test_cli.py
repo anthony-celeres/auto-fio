@@ -29,10 +29,13 @@ def test_parse_block_sizes():
 
 
 def test_cli_table(tmp_path, capsys):
-    rc = main([str(tmp_path), "--backend", "python", "--file-size", str(2 << 20)])
+    rc = main([str(tmp_path), "--backend", "python", "--file-size", "2M", "--trials", "1"])
     assert rc == 0
     out = capsys.readouterr().out
+    assert "trials=1" in out
     assert "Optimal block size:" in out
+    assert "(optimal)" in out
+    assert "(peak)" in out
 
 
 def test_cli_json(tmp_path, capsys):
@@ -44,6 +47,7 @@ def test_cli_json(tmp_path, capsys):
     data = json.loads(captured.out)
     assert data["optimal_block_size"] > 0
     assert data["backend"] == "python"
+    assert data["trials"] == 5
     assert len(data["samples"]) >= 1
     # Explicit --backend python must not emit the fio nag, and stdout (the JSON)
     # must stay clean regardless.

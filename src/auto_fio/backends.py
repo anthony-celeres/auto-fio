@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
 
 Measurement = tuple[int, float]  # (block_size_bytes, throughput_mbps)
 
@@ -30,6 +30,23 @@ class Backend:
     ) -> list[Measurement]:
         raise NotImplementedError
 
+    def measure_trials(
+        self, path: str, block_sizes: Sequence[int], file_size: int, trials: int
+    ) -> list[list[Measurement]]:
+        """Run complete sweeps, reusing benchmark setup when supported."""
+        sweeps: list[list[Measurement]] = [[] for _ in range(trials)]
+        for trial, bs, mbps in self.iter_measurements(path, block_sizes, file_size, trials):
+            sweeps[trial - 1].append((bs, mbps))
+        return sweeps
+
+    def iter_measurements(
+        self, path: str, block_sizes: Sequence[int], file_size: int, trials: int
+    ) -> Generator[tuple[int, int, float], None, None]:
+        """Yield (1-based trial, block size in bytes, throughput in MiB/s)."""
+        for trial in range(1, trials + 1):
+            for bs, mbps in self.measure(path, block_sizes, file_size):
+                yield trial, bs, mbps
+
 
 class PythonBackend(Backend):
     """Portable pure-Python sequential-read benchmark.
@@ -45,16 +62,17 @@ class PythonBackend(Backend):
     name = "python"
 
     def measure(self, path, block_sizes, file_size):
+        return self.measure_trials(path, block_sizes, file_size, 1)[0]
+
+    def iter_measurements(self, path, block_sizes, file_size, trials):
+        valid_sizes = [bs for bs in block_sizes if bs <= file_size]
         testfile = _make_test_file(path, file_size)
         try:
-            out: list[Measurement] = []
-            for bs in block_sizes:
-                if bs > file_size:
-                    continue
-                nbytes, elapsed = _timed_sequential_read(testfile, bs)
-                mbps = (nbytes / (1024 * 1024)) / elapsed if elapsed > 0 else 0.0
-                out.append((bs, mbps))
-            return out
+            for trial in range(1, trials + 1):
+                for bs in valid_sizes:
+                    nbytes, elapsed = _timed_sequential_read(testfile, bs)
+                    mbps = (nbytes / (1024 * 1024)) / elapsed if elapsed > 0 else 0.0
+                    yield trial, bs, mbps
         finally:
             try:
                 os.remove(testfile)
@@ -71,16 +89,18 @@ class FioBackend(Backend):
         return shutil.which("fio") is not None
 
     def measure(self, path, block_sizes, file_size):
-        out: list[Measurement] = []
+        return self.measure_trials(path, block_sizes, file_size, 1)[0]
+
+    def iter_measurements(self, path, block_sizes, file_size, trials):
         target = _target_dir(path)
         with tempfile.TemporaryDirectory(dir=target) as tmp:
             test_file = "autofio_bench.dat"
             valid_sizes = [bs for bs in block_sizes if bs <= file_size]
             if valid_sizes:
                 _prepare_fio_file(tmp, test_file, file_size)
-            for bs in valid_sizes:
-                out.append((bs, _run_fio(tmp, bs, file_size, filename=test_file)))
-        return out
+            for trial in range(1, trials + 1):
+                for bs in valid_sizes:
+                    yield trial, bs, _run_fio(tmp, bs, file_size, filename=test_file)
 
 
 def select_backend(name: str = "auto") -> Backend:
@@ -189,6 +209,7 @@ def _prepare_fio_file(
         cwd=directory,
         capture_output=True,
         check=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
 
 
@@ -220,6 +241,7 @@ def _run_fio(
         capture_output=True,
         text=True,
         check=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     stdout = proc.stdout
     brace = stdout.find("{")

@@ -8,7 +8,7 @@ import re
 import sys
 
 from .hints import fio_missing_warning
-from .profiler import _DEFAULT_FILE_SIZE, profile
+from .profiler import _DEFAULT_FILE_SIZE, _DEFAULT_TRIALS, profile
 
 
 def parse_size(val: str) -> int:
@@ -77,13 +77,19 @@ def main(argv: list[str] | None = None) -> int:
         "--file-size",
         type=parse_size,
         default=_DEFAULT_FILE_SIZE,
-        help="test-file size in bytes (e.g. 1G, 32GB, 512M; default: 1 GiB)",
+        help="test-file size in bytes (e.g. 8G, 32GB, 512M; default: 8 GiB)",
     )
     parser.add_argument(
         "--block-sizes",
         type=parse_block_sizes,
         default=None,
-        help="comma-separated block sizes to sweep (e.g. 2M,5M,10M,25M,50M)",
+        help="comma-separated block sizes to sweep (default: 512 KiB to 1 GiB, doubling)",
+    )
+    parser.add_argument(
+        "--trials",
+        type=int,
+        default=_DEFAULT_TRIALS,
+        help="number of sweeps to combine by median throughput (default: %(default)s)",
     )
     parser.add_argument(
         "--json",
@@ -91,6 +97,8 @@ def main(argv: list[str] | None = None) -> int:
         help="emit machine-readable JSON instead of a table",
     )
     args = parser.parse_args(argv)
+    if args.trials < 1:
+        parser.error("--trials must be a positive integer")
 
     result = profile(
         args.path,
@@ -98,6 +106,7 @@ def main(argv: list[str] | None = None) -> int:
         file_size=args.file_size,
         backend=args.backend,
         threshold=args.threshold,
+        trials=args.trials,
     )
 
     # Nudge toward the gold-standard backend if we silently fell back off fio.
@@ -114,6 +123,7 @@ def main(argv: list[str] | None = None) -> int:
                     "peak_throughput_mbps": round(result.peak_throughput_mbps, 2),
                     "backend": result.backend,
                     "threshold": result.threshold,
+                    "trials": result.trials,
                     "samples": [
                         {
                             "block_size": s.block_size,

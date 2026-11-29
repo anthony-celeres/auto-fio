@@ -52,16 +52,23 @@ pip install auto-fio
 auto-fio /path/on/the/device
 ```
 
+Auto-FIO uses an 8 GiB temporary test file by default and doubles the read block
+size from 512 KiB through 1 GiB. Use `--file-size 1G` for a smaller test file or
+`--block-sizes 4M,8M,16M` for a custom sweep.
+
+It runs five sweeps over the same temporary file and reports the median
+throughput at each block size. Use `--trials 1` for a single sweep.
+
 ```
-auto-fio · backend=fio · threshold=95%
+auto-fio · backend=fio · threshold=95% · trials=5
 
     512 KiB    1180.4 MB/s
       1 MiB    1910.2 MB/s
       2 MiB    2740.9 MB/s
       4 MiB    3120.5 MB/s
-      7 MiB    3305.1 MB/s  <-- optimal
+      7 MiB    3305.1 MB/s  (optimal)
      16 MiB    3319.8 MB/s
-     32 MiB    3322.0 MB/s
+     32 MiB    3322.0 MB/s  (peak)
 
 Optimal block size: 7340032 bytes (7.0 MiB) — reaches 95% of the 3322 MB/s peak.
 ```
@@ -94,8 +101,8 @@ For publication-grade measurements, install `fio` and use the `fio` backend; the
 
 ## How it decides — the "knee"
 
-`auto-fio` measures throughput at each block size, finds the peak, and returns
-the **smallest** block size that reaches `threshold` (default 95%) of that peak.
+`auto-fio` finds the highest median throughput and returns the **smallest**
+block size whose median reaches `threshold` (default 95%) of that peak.
 Smaller is better once saturated: it means fewer bytes buffered per read for the
 same bandwidth. This decision rule lives in a pure, unit-tested function
 (`auto_fio.detect_knee`) so it can be validated independently of any benchmark.

@@ -24,6 +24,29 @@ def test_python_backend_profiles(tmp_path):
     assert res.peak_throughput_mbps > 0
 
 
+def test_profile_uses_five_trials_and_median(tmp_path, monkeypatch):
+    mib = 1024**2
+    calls = []
+    first_block_rates = iter([80, 96, 97, 98, 10])
+
+    def fake_read(filename, block_size):
+        calls.append((filename, block_size))
+        rate = next(first_block_rates) if block_size == mib else 100
+        return 2 * mib, 2 / rate
+
+    monkeypatch.setattr("auto_fio.backends._timed_sequential_read", fake_read)
+    result = auto_fio.profile(
+        str(tmp_path), block_sizes=[mib, 2 * mib], file_size=2 * mib, backend="python"
+    )
+
+    assert result.trials == 5
+    assert [size for _, size in calls] == [mib, 2 * mib] * 5
+    assert len({filename for filename, _ in calls}) == 1
+    assert [sample.throughput_mbps for sample in result.samples] == pytest.approx([96, 100])
+    assert result.optimal_block_size == mib
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_optimal_block_size_returns_positive_int(tmp_path):
     bs = auto_fio.optimal_block_size(
         str(tmp_path),
@@ -62,6 +85,24 @@ def test_no_temp_file_left_behind(tmp_path):
     assert leftovers == []
 
 
+def test_measurement_callback_can_stop_and_clean_up(tmp_path):
+    measurements = []
+
+    def stop_after_first(trial, block_size, rate):
+        measurements.append((trial, block_size))
+        assert rate > 0
+        raise RuntimeError("stop requested")
+
+    with pytest.raises(RuntimeError, match="stop requested"):
+        auto_fio.profile(
+            str(tmp_path), block_sizes=[1 << 19, 1 << 20], file_size=1 << 20,
+            backend="python", on_measurement=stop_after_first,
+        )
+
+    assert measurements == [(1, 1 << 19)]
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_select_backend():
     from auto_fio.backends import Backend
 
@@ -91,7 +132,7 @@ def test_fio_backend_measure_and_json_parsing(monkeypatch, tmp_path):
 
     calls = []
 
-    def fake_run(cmd, cwd=None, capture_output=True, text=True, check=True):
+    def fake_run(cmd, cwd=None, capture_output=True, text=True, check=True, creationflags=0):
         calls.append((cmd, cwd))
         # Simulate fio on Windows with a mutex warning before JSON payload
         raw_output = (
@@ -115,6 +156,13 @@ def test_fio_backend_measure_and_json_parsing(monkeypatch, tmp_path):
     assert "--name=seqread" in calls[1][0]
     assert calls[0][1] == calls[1][1] == calls[2][1]
     assert "--filename=autofio_bench.dat" in calls[0][0]
+
+    calls.clear()
+    sweeps = fio.measure_trials(str(tmp_path), [512 * 1024, 1024 * 1024], 2 * 1024 * 1024, 5)
+    assert sweeps == [res] * 5
+    assert len(calls) == 11
+    assert sum("--name=setup" in cmd for cmd, _ in calls) == 1
+    assert len({cwd for _, cwd in calls}) == 1
 
 
 @pytest.mark.parametrize(
