@@ -46,6 +46,18 @@ pip install auto-fio
 > it never installs anything or touches your system for you. `--json` stdout
 > stays clean. Silence the notice with `--backend python`.
 
+## Use it — desktop app
+
+On Windows, double-click `Open Auto-FIO.cmd` in this checkout. An installation built
+from this source also provides the `auto-fio-gui` launcher. The app requires
+Python with Tkinter, which is included with the standard Windows installer.
+
+Click **Browse** to choose a folder on the drive you want to profile, then click
+**Start benchmark**. The table updates after each block-size measurement and
+shows the recommendation and peak when the benchmark completes. Choose one
+trial for a shorter run, or click **Stop** to end the run after the current
+measurement.
+
 ## Use it — command line
 
 ```bash

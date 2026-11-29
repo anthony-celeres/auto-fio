@@ -35,6 +35,9 @@ dev = ["pytest>=7.0", "ruff>=0.3"]
 [project.scripts]
 auto-fio = "auto_fio.cli:main"
 
+[project.gui-scripts]
+auto-fio-gui = "auto_fio.gui:main"
+
 [project.urls]
 Homepage = "https://github.com/anthony-celeres/auto-fio"
 Repository = "https://github.com/anthony-celeres/auto-fio"
