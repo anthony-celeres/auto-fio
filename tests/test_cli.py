@@ -2,7 +2,29 @@
 
 import json
 
-from auto_fio.cli import main
+from auto_fio.cli import main, parse_block_sizes, parse_size
+import pytest
+
+
+@pytest.mark.parametrize(
+    "arg, expected",
+    [
+        ("1024", 1024),
+        ("512k", 512 * 1024),
+        ("1M", 1024**2),
+        ("2MiB", 2 * 1024**2),
+        ("32G", 32 * 1024**3),
+        ("32GB", 32 * 1024**3),
+    ],
+)
+def test_parse_size(arg, expected):
+    assert parse_size(arg) == expected
+
+
+def test_parse_block_sizes():
+    assert parse_block_sizes("2M, 5M, 10M") == [2 * 1024**2, 5 * 1024**2, 10 * 1024**2]
+    with pytest.raises(Exception):
+        parse_block_sizes("")
 
 
 def test_cli_table(tmp_path, capsys):

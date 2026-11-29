@@ -4,10 +4,49 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 
 from .hints import fio_missing_warning
 from .profiler import _DEFAULT_FILE_SIZE, profile
+
+
+def parse_size(val: str) -> int:
+    """Parse size strings like '32G', '32GB', '1024M', or raw integer bytes."""
+    val = val.strip()
+    units = {
+        "k": 1024,
+        "kb": 1024,
+        "kib": 1024,
+        "m": 1024**2,
+        "mb": 1024**2,
+        "mib": 1024**2,
+        "g": 1024**3,
+        "gb": 1024**3,
+        "gib": 1024**3,
+        "t": 1024**4,
+        "tb": 1024**4,
+        "tib": 1024**4,
+    }
+    match = re.match(r"^(\d+(?:\.\d+)?)\s*([a-zA-Z]*)$", val)
+    if not match:
+        raise argparse.ArgumentTypeError(f"invalid size: {val!r}")
+    num_str, unit_str = match.groups()
+    num = float(num_str)
+    if not unit_str:
+        return int(num)
+    unit_lower = unit_str.lower()
+    if unit_lower in units:
+        return int(num * units[unit_lower])
+    raise argparse.ArgumentTypeError(f"unknown size unit: {unit_str!r}")
+
+
+def parse_block_sizes(val: str) -> list[int]:
+    """Parse comma-separated block sizes like '2M,5M,10M,25M'."""
+    parts = [p.strip() for p in val.split(",") if p.strip()]
+    if not parts:
+        raise argparse.ArgumentTypeError("block sizes list cannot be empty")
+    return [parse_size(p) for p in parts]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -36,9 +75,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--file-size",
-        type=int,
+        type=parse_size,
         default=_DEFAULT_FILE_SIZE,
-        help="test-file size in bytes for the python backend (default: 1 GiB)",
+        help="test-file size in bytes (e.g. 1G, 32GB, 512M; default: 1 GiB)",
+    )
+    parser.add_argument(
+        "--block-sizes",
+        type=parse_block_sizes,
+        default=None,
+        help="comma-separated block sizes to sweep (e.g. 2M,5M,10M,25M,50M)",
     )
     parser.add_argument(
         "--json",
@@ -49,6 +94,7 @@ def main(argv: list[str] | None = None) -> int:
 
     result = profile(
         args.path,
+        block_sizes=args.block_sizes,
         file_size=args.file_size,
         backend=args.backend,
         threshold=args.threshold,
