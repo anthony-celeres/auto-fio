@@ -86,6 +86,7 @@ def test_fio_backend_requires_binary(monkeypatch):
 
 def test_fio_backend_measure_and_json_parsing(monkeypatch, tmp_path):
     import subprocess
+
     import auto_fio.backends as backends
 
     calls = []

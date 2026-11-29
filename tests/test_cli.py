@@ -2,8 +2,9 @@
 
 import json
 
-from auto_fio.cli import main, parse_block_sizes, parse_size
 import pytest
+
+from auto_fio.cli import main, parse_block_sizes, parse_size
 
 
 @pytest.mark.parametrize(
